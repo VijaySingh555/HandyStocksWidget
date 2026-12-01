@@ -8,8 +8,25 @@ data class WidgetConfig(
     val sym: String,
     val market: String,
     val range: String,
-    val theme: String
-)
+    val theme: String,
+    val gbp: Boolean,
+    val cycle: String
+) {
+    /** The ranges the calendar icon steps through, as normalised ids. */
+    fun cycleList(): List<String> {
+        val out = ArrayList<String>()
+        for (p in cycle.split(",")) {
+            val t = p.trim()
+            if (t.isNotEmpty()) {
+                val n = Ranges.normalize(t)
+                if (!out.contains(n)) {
+                    out.add(n)
+                }
+            }
+        }
+        return out
+    }
+}
 
 object Store {
     const val DEFAULT_BRIDGE = "https://rathour.net/claude/handystocks/handystocks_quote.php"
@@ -49,11 +66,14 @@ object Store {
         }
         return try {
             val o = JSONObject(s)
+            val cycle = o.optString("cycle", "")
             WidgetConfig(
                 o.optString("sym", ""),
                 o.optString("market", "us"),
-                o.optString("range", "1M"),
-                o.optString("theme", "auto")
+                Ranges.normalize(o.optString("range", "")),
+                o.optString("theme", "auto"),
+                o.optBoolean("gbp", false),
+                if (cycle.isEmpty()) Ranges.DEFAULT_CYCLE.joinToString(",") else cycle
             )
         } catch (e: Exception) {
             null
@@ -66,6 +86,8 @@ object Store {
         o.put("market", cfg.market)
         o.put("range", cfg.range)
         o.put("theme", cfg.theme)
+        o.put("gbp", cfg.gbp)
+        o.put("cycle", cfg.cycle)
         prefs(c).edit().putString("cfg_$id", o.toString()).apply()
     }
 

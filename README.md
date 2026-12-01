@@ -13,6 +13,11 @@ Never put their values in this repository.
 2. Enter the bridge access key (or import it from a HandyLens export), then tap "Save and test the bridge".
 3. Long-press the home screen, choose Widgets, add HandyStocks Widget, and set a symbol.
 
+## Time windows
+15 minutes, 30 minutes, 1 hour, 6 hours, 12 hours, 1 day, 2 days, 5 days, 1 month, 3 months, 1 year. The calendar
+icon on a widget steps through the windows ticked in that widget's setup. The 15 and 30 minute windows, and "Show in
+pounds", need bridge v0.6 or later.
+
 ## Symbols
 - US stock: `NVDA`
 - UK stock or fund: `VWRP` (the app adds `.L`)

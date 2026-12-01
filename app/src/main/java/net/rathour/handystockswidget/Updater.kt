@@ -6,7 +6,13 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Typeface
 import android.net.Uri
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
 import android.view.View
 import android.widget.RemoteViews
 import java.text.SimpleDateFormat
@@ -16,14 +22,21 @@ import java.util.Locale
 /** Builds the widget's RemoteViews from the stored config and cached quote. No network here. */
 object Updater {
     const val ACTION_REFRESH = "net.rathour.handystockswidget.REFRESH"
+    const val ACTION_CYCLE = "net.rathour.handystockswidget.CYCLE"
     private const val ACTION_CONFIGURE = "net.rathour.handystockswidget.CONFIGURE"
+
+    // Heights of the fixed parts of the layout in dp: padding, header, price row, chart margins, footer.
+    private const val FIXED_HEIGHT_DP = 100
+    private const val FIXED_WIDTH_DP = 16
+    private const val MIN_CHART_HEIGHT_DP = 48
 
     private class Palette(
         val bg: Int,
         val primary: Int,
         val secondary: Int,
         val up: Int,
-        val down: Int
+        val down: Int,
+        val panel: Int
     )
 
     fun widgetIds(c: Context): IntArray {
@@ -50,21 +63,26 @@ object Updater {
             dark -> R.drawable.bg_dark
             else -> R.drawable.bg_light
         }
+        val panel = when {
+            theme == "transparent" -> 0x33000000
+            dark -> 0xFF0F120F.toInt()
+            else -> 0xFFE3E9E3.toInt()
+        }
         return if (dark) {
-            Palette(bg, 0xFFFFFFFF.toInt(), 0xFF9AA39A.toInt(), 0xFF3BEA6B.toInt(), 0xFFFF6B6B.toInt())
+            Palette(bg, 0xFFFFFFFF.toInt(), 0xFF9AA39A.toInt(), 0xFF3BEA6B.toInt(), 0xFFFF6B6B.toInt(), panel)
         } else {
-            Palette(bg, 0xFF111611.toInt(), 0xFF5B665B.toInt(), 0xFF1B7F3A.toInt(), 0xFFC62828.toInt())
+            Palette(bg, 0xFF111611.toInt(), 0xFF5B665B.toInt(), 0xFF1B7F3A.toInt(), 0xFFC62828.toInt(), panel)
         }
     }
 
-    private fun refreshIntent(c: Context, id: Int): PendingIntent {
+    private fun broadcastIntent(c: Context, id: Int, action: String, slot: Int): PendingIntent {
         val i = Intent(c, StockWidgetProvider::class.java)
-        i.action = ACTION_REFRESH
-        i.data = Uri.parse("handystocks://refresh/$id")
+        i.action = action
+        i.data = Uri.parse("handystocks://" + slot + "/" + id)
         i.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
         return PendingIntent.getBroadcast(
             c,
-            id * 10 + 1,
+            id * 10 + slot,
             i,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
@@ -77,7 +95,7 @@ object Updater {
         i.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
         return PendingIntent.getActivity(
             c,
-            id * 10 + 2,
+            id * 10 + 5,
             i,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
@@ -97,15 +115,22 @@ object Updater {
         } else {
             o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 180)
         }
-        val chartWDp = wDp - 24
-        val chartHDp = hDp - 112
-        if (chartWDp < 60 || chartHDp < 30) {
+        val chartWDp = wDp - FIXED_WIDTH_DP
+        val chartHDp = hDp - FIXED_HEIGHT_DP
+        if (chartWDp < 60 || chartHDp < MIN_CHART_HEIGHT_DP) {
             return null
         }
         val d = c.resources.displayMetrics.density
         val wPx = Math.min((chartWDp * d).toInt(), 900)
         val hPx = Math.min((chartHDp * d).toInt(), 500)
         return Pair(wPx, hPx)
+    }
+
+    private fun clock(seconds: Long): String {
+        if (seconds <= 0L) {
+            return "--"
+        }
+        return SimpleDateFormat("HH:mm z", Locale.UK).format(Date(seconds * 1000L))
     }
 
     fun render(c: Context, id: Int, status: String?) {
@@ -118,10 +143,13 @@ object Updater {
         rv.setTextColor(R.id.name, pal.primary)
         rv.setTextColor(R.id.price, pal.primary)
         rv.setTextColor(R.id.status, pal.secondary)
-        rv.setInt(R.id.btn_refresh, "setColorFilter", pal.secondary)
+        rv.setTextColor(R.id.updated, pal.secondary)
+        rv.setInt(R.id.btn_range, "setColorFilter", pal.secondary)
         rv.setInt(R.id.btn_config, "setColorFilter", pal.secondary)
-        rv.setOnClickPendingIntent(R.id.root, refreshIntent(c, id))
-        rv.setOnClickPendingIntent(R.id.btn_refresh, refreshIntent(c, id))
+        rv.setInt(R.id.btn_refresh, "setColorFilter", pal.secondary)
+        rv.setOnClickPendingIntent(R.id.root, broadcastIntent(c, id, ACTION_REFRESH, 1))
+        rv.setOnClickPendingIntent(R.id.btn_refresh, broadcastIntent(c, id, ACTION_REFRESH, 2))
+        rv.setOnClickPendingIntent(R.id.btn_range, broadcastIntent(c, id, ACTION_CYCLE, 3))
         rv.setOnClickPendingIntent(R.id.btn_config, configIntent(c, id))
 
         if (cfg == null) {
@@ -129,6 +157,7 @@ object Updater {
             rv.setTextViewText(R.id.price, "--")
             rv.setTextViewText(R.id.change, "")
             rv.setTextViewText(R.id.status, "Tap the gear to choose a symbol")
+            rv.setTextViewText(R.id.updated, "")
             rv.setViewVisibility(R.id.chart, View.GONE)
             mgr.updateAppWidget(id, rv)
             return
@@ -139,10 +168,11 @@ object Updater {
             rv.setTextViewText(R.id.name, cfg.sym)
             rv.setTextViewText(R.id.price, "--")
             rv.setTextViewText(R.id.change, "")
+            rv.setTextViewText(R.id.updated, "")
             val err = cache?.optString("error", "") ?: ""
             if (status == null && err.isNotEmpty()) {
                 rv.setTextColor(R.id.status, pal.down)
-                rv.setTextViewText(R.id.status, "Refresh failed: $err")
+                rv.setTextViewText(R.id.status, err)
             } else {
                 rv.setTextViewText(R.id.status, status ?: "Loading...")
             }
@@ -153,44 +183,61 @@ object Updater {
 
         val price = cache.optDouble("price", Double.NaN)
         val cur = cache.optString("cur", "")
-        val prev: Double? = if (cache.has("prev")) cache.optDouble("prev") else null
-        val pct: Double? = if (cache.has("pct")) cache.optDouble("pct") else null
-        val abs: Double? = if (prev != null) {
-            price - prev
-        } else if (pct != null) {
-            price - price / (1.0 + pct / 100.0)
+        val rangeId = cache.optString("range", "")
+        val shown: RangeDef? = if (rangeId.isNotEmpty()) Ranges.byId(rangeId) else null
+        val base: Double? = if (cache.has("base")) cache.optDouble("base") else null
+
+        // The change is measured over the window being shown, as in the example widget.
+        // Without history it falls back to the change since the previous close.
+        var chg: Double? = null
+        var pctVal: Double? = null
+        var tag = ""
+        if (base != null && base != 0.0 && shown != null) {
+            chg = price - base
+            pctVal = chg / base * 100.0
+            tag = shown.tag
         } else {
-            null
+            val prev: Double? = if (cache.has("prev")) cache.optDouble("prev") else null
+            if (prev != null && prev != 0.0) {
+                chg = price - prev
+                pctVal = chg / prev * 100.0
+                tag = "today"
+            }
         }
-        val pctVal: Double? = if (pct != null) {
-            pct
-        } else if (prev != null && prev != 0.0) {
-            (price - prev) / prev * 100.0
-        } else {
-            null
-        }
-        val direction = pctVal ?: abs ?: 0.0
+        val direction = pctVal ?: chg ?: 0.0
         val moveColor = if (direction >= 0.0) pal.up else pal.down
 
-        val sb = StringBuilder()
-        if (abs != null) {
-            sb.append(Fmt.signed(abs, cur))
+        val sp = SpannableStringBuilder()
+        if (chg != null) {
+            sp.append(Fmt.signed(chg, cur))
         }
         if (pctVal != null) {
-            if (sb.isNotEmpty()) {
-                sb.append(' ')
+            if (sp.isNotEmpty()) {
+                sp.append(' ')
             }
-            sb.append('(').append(Fmt.pct(pctVal)).append(')')
+            sp.append('(').append(Fmt.pct(pctVal)).append(')')
+        }
+        if (tag.isNotEmpty()) {
+            if (sp.isNotEmpty()) {
+                sp.append(' ')
+            }
+            val from = sp.length
+            sp.append(tag)
+            sp.setSpan(StyleSpan(Typeface.ITALIC), from, sp.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sp.setSpan(RelativeSizeSpan(0.85f), from, sp.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sp.setSpan(ForegroundColorSpan(pal.secondary), from, sp.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
 
         val shownName = cache.optString("name", "")
         rv.setTextViewText(R.id.name, if (shownName.isNotEmpty()) shownName else cfg.sym)
         rv.setTextViewText(R.id.price, Fmt.price(price, cur))
-        rv.setTextViewText(R.id.change, sb.toString())
+        rv.setTextViewText(R.id.change, sp)
         rv.setTextColor(R.id.change, moveColor)
 
         val at = cache.optLong("at", 0L)
         val time = if (at > 0L) SimpleDateFormat("HH:mm", Locale.UK).format(Date(at)) else "--"
+        rv.setTextViewText(R.id.updated, "last update: $time")
+
         val err = cache.optString("error", "")
         val marketText = if (cfg.market == "crypto") {
             "Trading 24/7"
@@ -203,9 +250,9 @@ object Updater {
             rv.setTextViewText(R.id.status, status)
         } else if (err.isNotEmpty()) {
             rv.setTextColor(R.id.status, pal.down)
-            rv.setTextViewText(R.id.status, "Refresh failed: $err (last $time)")
+            rv.setTextViewText(R.id.status, err)
         } else {
-            rv.setTextViewText(R.id.status, "$marketText · updated $time")
+            rv.setTextViewText(R.id.status, "As of " + clock(cache.optLong("asof", 0L)) + ". " + marketText + ".")
         }
 
         val arr = cache.optJSONArray("series")
@@ -218,7 +265,7 @@ object Updater {
                     vals.add(v)
                 }
             }
-            val rangeKey = cache.optString("range", cfg.range)
+            val caption = if (shown != null) shown.caption else ""
             val bmp = Chart.draw(
                 vals,
                 size.first,
@@ -226,7 +273,8 @@ object Updater {
                 c.resources.displayMetrics.density,
                 moveColor,
                 pal.primary,
-                Fmt.rangeCaption(rangeKey, cfg.market)
+                pal.panel,
+                caption
             )
             rv.setImageViewBitmap(R.id.chart, bmp)
             rv.setViewVisibility(R.id.chart, View.VISIBLE)

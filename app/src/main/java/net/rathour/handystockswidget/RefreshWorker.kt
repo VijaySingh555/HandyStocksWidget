@@ -35,6 +35,9 @@ class RefreshWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params
         if (old.optString("error", "").isNotEmpty()) {
             return false
         }
+        if (Ranges.normalize(old.optString("range", "")) != cfg.range) {
+            return false
+        }
         val age = System.currentTimeMillis() - old.optLong("at", 0L)
         return age < SKIP_WINDOW_MS
     }
@@ -52,7 +55,7 @@ class RefreshWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params
         val symbol = Bridge.symbol(cfg.sym, cfg.market)
         val out = old ?: JSONObject()
         try {
-            val q = Bridge.quote(c, symbol)
+            val q = Bridge.quote(c, symbol, cfg.gbp)
             out.put("name", q.name)
             out.put("exchange", q.exchange)
             out.put("price", q.price)
@@ -68,22 +71,26 @@ class RefreshWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params
             }
             out.put("cur", q.cur)
             out.put("open", q.isOpen)
+            out.put("asof", q.asOf)
             out.put("at", System.currentTimeMillis())
             out.put("error", "")
             try {
-                val vals = Bridge.series(c, symbol, cfg.range, cfg.market)
+                val def = Ranges.byId(cfg.range)
+                val vals = Bridge.series(c, symbol, def, cfg.market, cfg.gbp)
                 val arr = JSONArray()
                 for (v in vals) {
                     arr.put(v)
                 }
                 out.put("series", arr)
-                out.put("range", cfg.range)
+                out.put("range", def.id)
+                out.put("base", vals[0])
+                DLog.add(c, "OK $symbol " + q.price + " " + q.cur + ", " + def.id + ": " + vals.size + " points")
             } catch (e: Exception) {
-                DLog.add(c, "History failed for $symbol: " + e.message)
+                out.put("error", "Chart failed: " + (e.message ?: "unknown error"))
+                DLog.add(c, "History failed for $symbol (" + cfg.range + "): " + e.message)
             }
-            DLog.add(c, "OK $symbol " + q.price + " " + q.cur)
         } catch (e: Exception) {
-            out.put("error", e.message ?: "Unknown error")
+            out.put("error", "Refresh failed: " + (e.message ?: "unknown error"))
             DLog.add(c, "FAILED $symbol: " + e.message)
         }
         Store.putCache(c, id, out)

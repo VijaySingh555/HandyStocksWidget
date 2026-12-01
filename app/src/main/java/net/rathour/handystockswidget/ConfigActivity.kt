@@ -6,8 +6,11 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.text.Editable
+import android.text.InputFilter
 import android.text.TextWatcher
 import android.view.View
+import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
@@ -16,22 +19,22 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 
-/** Per-widget setup: symbol, market, chart range and theme. */
+/** Per-widget setup: symbol, market, currency, chart windows and theme. */
 class ConfigActivity : Activity() {
     private var widgetId = AppWidgetManager.INVALID_APPWIDGET_ID
 
     private val markets = listOf("us", "uk", "crypto")
     private val marketNames = listOf("US stock", "UK stock or fund", "Crypto")
     private val marketHints = listOf("e.g. NVDA", "e.g. VWRP (.L is added)", "e.g. SOL (SOL-USD is used)")
-    private val ranges = listOf("1D", "1W", "1M", "6M", "1Y")
-    private val rangeNames = listOf("1 day", "1 week", "1 month", "6 months", "1 year")
     private val themes = listOf("auto", "dark", "light", "transparent")
     private val themeNames = listOf("Auto (follows system)", "Dark", "Light", "Transparent")
 
-    private lateinit var symbolField: android.widget.EditText
+    private lateinit var symbolField: EditText
     private lateinit var marketGroup: RadioGroup
     private val marketButtons = ArrayList<RadioButton>()
+    private lateinit var gbpBox: CheckBox
     private lateinit var rangeSpinner: Spinner
+    private val cycleBoxes = ArrayList<CheckBox>()
     private lateinit var themeSpinner: Spinner
     private lateinit var previewView: TextView
     private lateinit var resultView: TextView
@@ -75,29 +78,55 @@ class ConfigActivity : Activity() {
 
         Ui.addTo(card, Ui.body(this, "Symbol"), 12)
         symbolField = Ui.field(this, marketHints[0], false)
-        symbolField.filters = arrayOf(android.text.InputFilter.AllCaps(), android.text.InputFilter.LengthFilter(20))
+        symbolField.filters = arrayOf(InputFilter.AllCaps(), InputFilter.LengthFilter(20))
         Ui.addTo(card, symbolField, 4)
         previewView = Ui.body(this, "")
         Ui.addTo(card, previewView, 4)
 
-        Ui.addTo(card, Ui.body(this, "Chart range"), 12)
-        rangeSpinner = Ui.spinner(this, rangeNames)
-        Ui.addTo(card, rangeSpinner, 4)
+        gbpBox = CheckBox(this)
+        gbpBox.text = "Show in pounds (needs bridge v0.6)"
+        gbpBox.setTextColor(Color.WHITE)
+        Ui.addTo(card, gbpBox, 8)
 
-        Ui.addTo(card, Ui.body(this, "Theme"), 12)
+        val rangeCard = Ui.card(this, root)
+        Ui.addTo(rangeCard, Ui.body(this, "Time window when the widget is added"), 0)
+        val names = ArrayList<String>()
+        for (r in Ranges.all) {
+            names.add(r.name)
+        }
+        rangeSpinner = Ui.spinner(this, names)
+        Ui.addTo(rangeCard, rangeSpinner, 4)
+        Ui.addTo(rangeCard, Ui.body(this, "The calendar icon on the widget steps through these"), 14)
+        for (r in Ranges.all) {
+            val cb = CheckBox(this)
+            cb.text = r.name
+            cb.setTextColor(Color.WHITE)
+            cycleBoxes.add(cb)
+            Ui.addTo(rangeCard, cb, 0)
+        }
+
+        val themeCard = Ui.card(this, root)
+        Ui.addTo(themeCard, Ui.body(this, "Theme"), 0)
         themeSpinner = Ui.spinner(this, themeNames)
-        Ui.addTo(card, themeSpinner, 4)
+        Ui.addTo(themeCard, themeSpinner, 4)
 
         val marketIndex = if (existing != null) markets.indexOf(existing.market) else 0
         marketButtons[if (marketIndex >= 0) marketIndex else 0].isChecked = true
+        var startRange = Ranges.DEFAULT_RANGE
+        var ticked: List<String> = Ranges.DEFAULT_CYCLE
         if (existing != null) {
             symbolField.setText(existing.sym)
-            val ri = ranges.indexOf(existing.range)
-            rangeSpinner.setSelection(if (ri >= 0) ri else 2)
+            gbpBox.isChecked = existing.gbp
+            startRange = existing.range
+            ticked = existing.cycleList()
             val ti = themes.indexOf(existing.theme)
             themeSpinner.setSelection(if (ti >= 0) ti else 0)
-        } else {
-            rangeSpinner.setSelection(2)
+        }
+        for (i in Ranges.all.indices) {
+            if (Ranges.all[i].id == startRange) {
+                rangeSpinner.setSelection(i)
+            }
+            cycleBoxes[i].isChecked = ticked.contains(Ranges.all[i].id)
         }
         updateHintAndPreview()
 
@@ -114,7 +143,7 @@ class ConfigActivity : Activity() {
             }
         })
 
-        val test = Ui.pill(this, "Test this symbol", false)
+        val test = Ui.pill(this, "Test this symbol and window", false)
         test.setOnClickListener { testSymbol() }
         Ui.addTo(root, test, 16)
         resultView = Ui.body(this, "")
@@ -150,21 +179,33 @@ class ConfigActivity : Activity() {
             Toast.makeText(this, "Type a symbol first", Toast.LENGTH_SHORT).show()
             return
         }
-        val symbol = Bridge.symbol(s, selectedMarket())
+        val market = selectedMarket()
+        val symbol = Bridge.symbol(s, market)
+        val gbp = gbpBox.isChecked
+        val def = Ranges.all[rangeSpinner.selectedItemPosition]
         resultView.setTextColor(Ui.SUB)
         resultView.text = "Checking $symbol..."
         val ctx = applicationContext
         Thread {
-            var msg: String
             var ok = true
+            val sb = StringBuilder()
             try {
-                val q = Bridge.quote(ctx, symbol)
-                msg = q.name + ": " + Fmt.price(q.price, q.cur) + "  [currency " + q.cur + "]"
+                val q = Bridge.quote(ctx, symbol, gbp)
+                sb.append(q.name).append(": ").append(Fmt.price(q.price, q.cur))
+                sb.append("  [currency ").append(q.cur).append("]")
             } catch (e: Exception) {
                 ok = false
-                msg = "Failed: " + e.message
+                sb.append("Price failed: ").append(e.message)
             }
-            DLog.add(ctx, "Test $symbol -> $msg")
+            try {
+                val v = Bridge.series(ctx, symbol, def, market, gbp)
+                sb.append("\nChart (").append(def.name).append("): ").append(v.size).append(" points")
+            } catch (e: Exception) {
+                ok = false
+                sb.append("\nChart (").append(def.name).append(") failed: ").append(e.message)
+            }
+            val msg = sb.toString()
+            DLog.add(ctx, "Test $symbol -> " + msg.replace("\n", " | "))
             runOnUiThread {
                 resultView.setTextColor(if (ok) Ui.GREEN else Color.parseColor("#FF6B6B"))
                 resultView.text = msg
@@ -178,11 +219,23 @@ class ConfigActivity : Activity() {
             Toast.makeText(this, "Type a symbol first", Toast.LENGTH_SHORT).show()
             return
         }
+        val chosen = Ranges.all[rangeSpinner.selectedItemPosition].id
+        val ids = ArrayList<String>()
+        for (i in cycleBoxes.indices) {
+            if (cycleBoxes[i].isChecked) {
+                ids.add(Ranges.all[i].id)
+            }
+        }
+        if (ids.isEmpty()) {
+            ids.add(chosen)
+        }
         val cfg = WidgetConfig(
             s,
             selectedMarket(),
-            ranges[rangeSpinner.selectedItemPosition],
-            themes[themeSpinner.selectedItemPosition]
+            chosen,
+            themes[themeSpinner.selectedItemPosition],
+            gbpBox.isChecked,
+            ids.joinToString(",")
         )
         Store.putConfig(this, widgetId, cfg)
         Store.clearCache(this, widgetId)

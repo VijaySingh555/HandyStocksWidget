@@ -3,10 +3,13 @@ package net.rathour.handystockswidget
 import java.util.Locale
 
 object Fmt {
+    private fun fixed(v: Double, decimals: Int): String =
+        String.format(Locale.UK, "%." + decimals + "f", v)
+
+    /** A price or chart label: 2 decimals, or 4 for values under 1. */
     fun num(v: Double): String {
         val a = Math.abs(v)
-        val d = if (a >= 1.0 || a == 0.0) 2 else 4
-        return String.format(Locale.UK, "%." + d + "f", v)
+        return fixed(v, if (a >= 1.0 || a == 0.0) 2 else 4)
     }
 
     private fun isPence(cur: String): Boolean =
@@ -23,22 +26,13 @@ object Fmt {
         }
     }
 
-    /** A change amount with a sign, in pence if the quote is in pence. */
+    /** A change amount with a sign: 2 decimals, or 4 when it is under 0.01. In pence if the quote is. */
     fun signed(v: Double, cur: String): String {
         val sign = if (v >= 0.0) "+" else ""
         val unit = if (isPence(cur)) "p" else ""
-        return sign + num(v) + unit
+        val a = Math.abs(v)
+        return sign + fixed(v, if (a >= 0.01 || a == 0.0) 2 else 4) + unit
     }
 
     fun pct(v: Double): String = String.format(Locale.UK, "%+.2f%%", v)
-
-    fun rangeCaption(range: String, market: String): String {
-        return when (range) {
-            "1D" -> if (market == "crypto") "Last 24h" else "Last day"
-            "1W" -> "Last week"
-            "6M" -> "Last 6 months"
-            "1Y" -> "Last year"
-            else -> "Last month"
-        }
-    }
 }

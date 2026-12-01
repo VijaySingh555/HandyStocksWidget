@@ -192,7 +192,7 @@ class MainActivity : Activity() {
         Thread {
             var msg: String
             try {
-                val q = Bridge.quote(ctx, "NVDA")
+                val q = Bridge.quote(ctx, "NVDA", false)
                 msg = "Bridge works: " + q.name + " " + Fmt.price(q.price, q.cur)
             } catch (e: Exception) {
                 msg = "Bridge test failed: " + e.message
