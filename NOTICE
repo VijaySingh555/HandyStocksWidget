@@ -1,0 +1,10 @@
+HandyStocks Widget
+Personal project of Vijay Rathour (rathour.net).
+
+Third-party material
+- Google Material Icons (refresh, settings): Apache License 2.0,
+  https://github.com/google/material-design-icons
+- OkHttp: Apache License 2.0, https://square.github.io/okhttp/
+- AndroidX WorkManager: Apache License 2.0, https://developer.android.com/jetpack/androidx/releases/work
+
+Price data is fetched through the owner's own bridge. Not financial advice.
